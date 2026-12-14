@@ -94,3 +94,9 @@ Aborting rejects the JS promise and cancels pending host work on the next
 drain. A remote server may already have received the request. No background
 work is guaranteed after return. When embedding in a custom Tokio runtime,
 set `thread_stack_size(rustjx::SSR_STACK_SIZE)` as the built-in server does.
+
+Web Crypto includes secure random values, UUID v4, SHA-256/384/512, HMAC
+with those hashes, and AES-GCM with 128 or 256-bit keys, 96-bit IVs and
+128-bit tags. Use a fresh unique IV for every encryption with a given key.
+Only raw non-extractable secret keys are accepted. Unsupported algorithms
+and usages reject. The isolate and its scripts must be trusted with all key material.

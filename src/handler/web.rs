@@ -92,10 +92,19 @@ pub(super) fn callback(
     mut rv: v8::ReturnValue,
 ) {
     let op = args.get(0).to_rust_string_lossy(scope);
+    if op == "importKey" {
+        if let Some(key) = super::crypto::import_key(scope, &args) {
+            rv.set(key.into());
+        }
+        return;
+    }
     let input = args.get(1).to_rust_string_lossy(scope);
     if let Some(result) = serde_json::from_str(&input)
         .ok()
-        .and_then(|v| convert(&op, v))
+        .and_then(|v| match op.as_str() {
+            "crypto" => super::crypto::apply(scope, &args, v),
+            _ => convert(&op, v),
+        })
         && let Some(s) = v8::String::new(scope, &result.to_string())
     {
         rv.set(s.into());
