@@ -117,7 +117,10 @@
       this.#map.get(k).push(v);
     }
     set(k,v) { this.#map.set(name(k), [headerValue(v)]); }
-    get(k) { return this.#map.get(name(k))?.join(", ") ?? null; }
+    get(k) {
+      k = name(k);
+      return this.#map.get(k)?.join(k === "cookie" ? "; " : ", ") ?? null;
+    }
     getSetCookie() { return [...(this.#map.get("set-cookie") ?? [])]; }
     delete(k) { this.#map.delete(name(k)); }
     has(k) { return this.#map.has(name(k)); }
@@ -132,15 +135,94 @@
     [Symbol.iterator]() { return this.entries(); }
     forEach(fn, ctx) { for (const [k,v] of this) fn.call(ctx,v,k,this); }
   }
+  // Type checks used by Fetch clients. Streaming and multipart writes fail explicitly.
+  class ReadableStream {
+    constructor() { throw new TypeError("Streams are unavailable"); }
+  }
+  class FormData extends URLSearchParams {}
+  class Blob {
+    constructor(parts = [], {type = ""} = {}) {
+      if (parts == null || typeof parts[Symbol.iterator] !== "function" || typeof parts === "string")
+        throw new TypeError("Expected iterable Blob parts");
+      const chunks = Array.from(parts, p => p instanceof Blob ? p._bytes :
+        ArrayBuffer.isView(p) ? new Uint8Array(p.buffer, p.byteOffset, p.byteLength) :
+        p instanceof ArrayBuffer ? new Uint8Array(p) : new TextEncoder().encode(p));
+      this.size = chunks.reduce((n, c) => n + c.length, 0);
+      const mime = String(type);
+      this.type = /[^\x20-\x7e]/.test(mime) ? "" : mime.toLowerCase();
+      this._bytes = new Uint8Array(this.size);
+      let offset = 0;
+      for (const chunk of chunks) {
+        this._bytes.set(chunk, offset);
+        offset += chunk.length;
+      }
+    }
+    async arrayBuffer() { return this._bytes.slice().buffer; }
+    async text() { return new TextDecoder().decode(this._bytes); }
+  }
+  class File extends Blob {
+    constructor(parts, name, options) {
+      super(parts, options);
+      this.name = String(name);
+    }
+  }
+  class DOMException extends Error {
+    constructor(message = "", name = "Error") {
+      super(message);
+      this.name = String(name);
+    }
+    get code() { return this.name === "AbortError" ? 20 : 0; }
+    get [Symbol.toStringTag]() { return "DOMException"; }
+  }
+  class AbortSignal {
+    #listeners = new Set();
+    aborted = false;
+    addEventListener(name, fn) { if (name === "abort") this.#listeners.add(fn); }
+    removeEventListener(name, fn) { if (name === "abort") this.#listeners.delete(fn); }
+    throwIfAborted() { if (this.aborted) throw this.reason; }
+    _abort(reason) {
+      if (this.aborted) return;
+      this.aborted = true;
+      this.reason = reason;
+      for (const fn of [...this.#listeners]) {
+        if (!this.#listeners.has(fn)) continue;
+        // A listener failure must not block cancellation of other operations.
+        try { fn.call(this, {type:"abort"}); } catch {}
+      }
+      this.#listeners.clear();
+    }
+  }
+  class AbortController {
+    signal = new AbortSignal();
+    abort(reason = new DOMException("This operation was aborted", "AbortError")) { this.signal._abort(reason); }
+  }
+  Object.assign(globalThis, {DOMException, AbortController, AbortSignal, ReadableStream, Blob, File, FormData});
   class Body {
-    constructor(body,headers) {
+    constructor(body,headers,limit = Infinity) {
       this.headers = new Headers(headers);
       this.bodyUsed = false;
       this.body = null;
       if (body == null) return;
-      if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) this.body = bytes(body).slice();
-      else {
-        this.body = new TextEncoder().encode(body);
+      if (body instanceof FormData) throw new TypeError("Multipart is unavailable");
+      if (body instanceof Blob) {
+        if (body.type && !this.headers.has("content-type")) this.headers.set("content-type", body.type);
+        body = body._bytes;
+      }
+      if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) {
+        const view = bytes(body);
+        if (view.length > limit) throw new RangeError("Body limit");
+        this.body = view.slice();
+      } else {
+        const text = String(body);
+        if (limit !== Infinity) {
+          let length = 0;
+          for (const ch of text) {
+            const n = ch.codePointAt(0);
+            length += n < 128 ? 1 : n < 2048 ? 2 : n < 65536 ? 3 : 4;
+            if (length > limit) throw new RangeError("Body limit");
+          }
+        }
+        this.body = new TextEncoder().encode(text);
         if (!this.headers.has("content-type")) this.headers.set("content-type",
           body instanceof URLSearchParams ? "application/x-www-form-urlencoded;charset=UTF-8" : "text/plain;charset=UTF-8");
       }
@@ -153,18 +235,20 @@
     async arrayBuffer() { return (await this.bytes()).buffer; }
     async text() { return new TextDecoder().decode(await this.bytes()); }
     async json() { return JSON.parse(await this.text()); }
+    async blob() { return new Blob([await this.bytes()], {type:this.headers.get("content-type") ?? ""}); }
     async formData() {
       const type = this.headers.get("content-type")?.split(";",1)[0].trim().toLowerCase();
       if (type !== "application/x-www-form-urlencoded")
         throw new TypeError("Only URL encoded forms are supported");
-      return new URLSearchParams(native("form", [...await this.bytes()]));
+      return new FormData(native("form", [...await this.bytes()]));
     }
   }
   class Request extends Body {
-    constructor(input, init = {}) {
+    constructor(input, init = {}, limit = Infinity) {
       const src = input instanceof Request ? input : undefined;
       const replacement = init.body;
-      super(replacement ?? src?._copy(),init.headers ?? src?.headers);
+      if (replacement == null && src?.bodyUsed) throw new TypeError("Body already used");
+      super(replacement ?? src?.body,init.headers ?? src?.headers,limit);
       const url = new URL(src?.url ?? input);
       if (url.username || url.password) throw new TypeError("Credentials in URL");
       this.url = url.href;
@@ -174,7 +258,9 @@
       if (["CONNECT","TRACE","TRACK"].includes(upper)) throw new TypeError("Forbidden HTTP method");
       this.method = ["DELETE","GET","HEAD","OPTIONS","POST","PUT"].includes(upper) ? upper : method;
       if (this.body && ["GET","HEAD"].includes(this.method)) throw new TypeError("Unexpected body");
-      this.signal = init.signal ?? src?.signal;
+      const {signal = src?.signal} = init;
+      if (signal != null && !(signal instanceof AbortSignal)) throw new TypeError("Invalid signal");
+      this.signal = signal ?? new AbortSignal();
       // Transfer only after all constructor checks and option reads succeed.
       if (replacement == null && src?.body != null) src.bodyUsed = true;
     }
