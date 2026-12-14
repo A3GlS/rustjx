@@ -100,3 +100,31 @@ with those hashes, and AES-GCM with 128 or 256-bit keys, 96-bit IVs and
 128-bit tags. Use a fresh unique IV for every encryption with a given key.
 Only raw non-extractable secret keys are accepted. Unsupported algorithms
 and usages reject. The isolate and its scripts must be trusted with all key material.
+
+Enable `postgres` and pass a dedicated, least-privileged DSN to
+`handler.postgres(dsn)?` to expose `RustJX.postgres()`. Only a literal loopback
+address or absolute Unix socket is supported, without TLS. The DSN stays in Rust.
+The trusted bundle can run arbitrary SQL as this role. Never grant this
+capability to untrusted code. The adapter implements connect, query and release
+for the Kysely PostgreSQL driver. Transactions must use one checked-out client.
+Commands run in order per client. Each request allows up to four clients,
+1,024 rows and 1 MiB of serialized row data per query. Supported result types
+include text, booleans, integers (bigint as string), floats, JSON and timestamps.
+Unsupported result column types are rejected before execution. If multiple
+columns have the same name, only the last one is returned and checked.
+Infinite timestamps return JavaScript `Infinity` or `-Infinity`. If a value cannot be
+decoded, the query rejects with `RUSTJX_RESULT_DECODE`. Check the outcome before
+retrying a write, since the server may already have applied it.
+The command field assumes a simple leading SQL verb. A failed transaction
+reports ROLLBACK on COMMIT. Result limits reject with `RUSTJX_RESULT_LIMIT`.
+The statement may already have taken effect. Roll back an explicit transaction
+or check the outcome before retrying a write. To bound driver buffering,
+a single server message over 1 MiB plus 64 KiB of protocol headroom closes
+the connection. After a result limit or decoding error, the adapter spends
+up to 250 ms discarding up to 1,024 more rows. If the response is still
+incomplete, it closes the connection. When `error.connectionClosed` is true,
+release that client and obtain a new one. No cursors or COPY.
+
+To exercise the database tests, set `RUSTJX_TEST_DATABASE_URL` to a disposable
+local database and run
+`cargo test --locked --features postgres handler::postgres::tests -- --ignored`.
