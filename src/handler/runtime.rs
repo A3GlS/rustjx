@@ -219,11 +219,21 @@ impl Handler {
                 return Err("invalid body");
             }
         }
-        let permit = self
-            .slots
+        self.run_reserved(input, self.reserve()?).await
+    }
+
+    pub(super) fn reserve(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
+        self.slots
             .clone()
             .try_acquire_owned()
-            .map_err(|_| "handler busy")?;
+            .map_err(|_| "handler busy")
+    }
+
+    pub(super) async fn run_reserved(
+        &self,
+        input: Value,
+        permit: tokio::sync::OwnedSemaphorePermit,
+    ) -> Result<Value> {
         let deadline = Instant::now() + Duration::from_secs(15);
         self.run_until(input, permit, deadline).await
     }

@@ -44,7 +44,7 @@ struct Node {
     dependencies: Vec<String>,
 }
 
-const HELP: &str = "Usage: cargo rustjx new [project-name]\n       cargo rustjx build\n       cargo rustjx check\n       cargo rustjx dev\n       cargo rustjx esbuild [args...]\n\nCommands:\n  new [project-name]   Create a new RustJX application\n  build                Build the application's client assets\n  check                Type-check the application with its tsconfig.json, emitting no JavaScript\n  dev                  Build client assets, then run the application with cargo run\n  esbuild [args...]    Run the esbuild bundled with RustJX, passing it the arguments\n\ncheck runs the application's own TypeScript compiler. If it is not installed,\nadd it as a dev dependency first, for example: npm install --save-dev typescript";
+const HELP: &str = "Usage: cargo rustjx new [project-name]\n       cargo rustjx build\n       cargo rustjx check\n       cargo rustjx dev\n       cargo rustjx server-bundle <input.ts> <output.js>\n       cargo rustjx esbuild [args...]\n\nCommands:\n  new [project-name]   Create a new RustJX application\n  build                Build the application's client assets\n  check                Type-check the application with its tsconfig.json, emitting no JavaScript\n  dev                  Build client assets, then run the application with cargo run\n  server-bundle        Bundle a trusted TypeScript handler for V8\n  esbuild [args...]    Run the esbuild bundled with RustJX, passing it the arguments\n\ncheck runs the application's own TypeScript compiler. If it is not installed,\nadd it as a dev dependency first, for example: npm install --save-dev typescript";
 
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args().skip(1).collect();
@@ -72,6 +72,7 @@ fn main() -> ExitCode {
         [cmd] if cmd == "check" => check(),
         [cmd, args @ ..] if cmd == "esbuild" => packages::esbuild()
             .and_then(|bin| run(Command::new(bin).args(args)).map_err(Into::into)),
+        [cmd, input, output] if cmd == "server-bundle" => server_bundle(input, output),
         [cmd] if cmd == "dev" => dev(),
         _ => Err(error(format!("unrecognized arguments\n{HELP}"))),
     };
@@ -82,6 +83,27 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Build the trusted server entry separately from public assets.
+fn server_bundle(input: &str, output: &str) -> Result<()> {
+    let source = Path::new(input).canonicalize()?;
+    if !source.is_file() || Path::new(output).extension().and_then(|s| s.to_str()) != Some("js") {
+        return Err(error("expected an entry file and a .js output"));
+    }
+    run(Command::new(packages::esbuild()?)
+        .args([
+            "--bundle",
+            "--platform=neutral",
+            "--conditions=browser,import",
+            "--main-fields=module,main",
+            "--format=iife",
+            "--global-name=RustJXHandler",
+            "--target=es2022",
+        ])
+        .arg(format!("--outfile={output}"))
+        .arg(source))?;
+    Ok(())
 }
 
 fn prompt_name() -> io::Result<String> {
@@ -204,11 +226,7 @@ fn check() -> Result<()> {
         ));
     }
     let args = ["--noEmit", "--pretty", "false", "-p", "tsconfig.json"];
-    let bin = Path::new("node_modules/.bin").join(if cfg!(windows) {
-        "tsc.cmd"
-    } else {
-        "tsc"
-    });
+    let bin = Path::new("node_modules/.bin").join(if cfg!(windows) { "tsc.cmd" } else { "tsc" });
     if bin.is_file() {
         return run(Command::new(bin).args(args)).map_err(Into::into);
     }

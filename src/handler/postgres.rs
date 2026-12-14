@@ -189,6 +189,7 @@ fn decoder(ty: &Type) -> Option<Decoder> {
     }
     Some(match *ty {
         Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::NAME => read!(String),
+        Type::TEXT_ARRAY => read!(Vec<Option<String>>),
         Type::BOOL => read!(bool),
         Type::INT2 => read!(i16),
         Type::INT4 => read!(i32),
@@ -442,6 +443,7 @@ mod tests {
             })
         );
     }
+
     #[tokio::test]
     #[ignore = "requires RUSTJX_TEST_DATABASE_URL pointing at disposable PostgreSQL"]
     async fn preflight_writes_and_allow_cross_client_progress() {
