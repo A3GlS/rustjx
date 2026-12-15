@@ -19,6 +19,13 @@ The CLI downloads the pinned standalone esbuild and starter React packages, veri
 
 Open [localhost:3000](http://localhost:3000). To change the home page, edit `app/page.tsx` and restart `cargo rustjx dev`.
 
+> [!TIP]
+> **From your terminal to the cloud.**
+>
+> Deploy your RustJX app to RJX Cloud with `rjx deploy` and get a live `*.rjx.app` URL.
+>
+> [Join the early access waitlist →](https://cloud.rustjx.com)
+
 ## Static HTML generation
 
 With the matching CLI and engine, `cargo rustjx build` generates static HTML by default. It runs the application's production route handlers at build time and embeds the resulting documents in the release executable. Concrete file routes without a Rust loader are discovered automatically, including variants for configured locales. Redirects keep their HTTP redirect behavior. Dev mode renders on request.
