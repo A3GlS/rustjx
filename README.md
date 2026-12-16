@@ -72,6 +72,10 @@ features = ["boa"]
 
 This configuration builds without V8 and requires no changes to page handlers. Cargo combines features across dependencies, so if another dependency enables `rustjx/v8`, V8 takes precedence. The standalone `rustjx::render` function uses the same build-time selection and creates a fresh engine context for each call.
 
+## Examples
+
+Browse the [examples index](examples/README.md) for small integrations and a deployable sample app.
+
 ## Documentation
 
 Learn how to add routes, load data, configure the server, and deploy your app in the [RustJX documentation](https://rustjx.com/docs).
