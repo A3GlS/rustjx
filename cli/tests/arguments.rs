@@ -16,6 +16,57 @@ fn invalid_arguments_explain_the_failure_and_show_usage() {
 }
 
 #[test]
+fn clear_command_typos_suggest_a_builtin_without_executing_it() {
+    let cli = env!("CARGO_BIN_EXE_cargo-rustjx");
+    let dir = tempfile::tempdir().unwrap();
+    for (args, suggested) in [
+        (&["rustjx", "buid"][..], "build"),
+        (&["buidl"][..], "build"),
+        (&["buxld"][..], "build"),
+        (&["buiild"][..], "build"),
+        (&["nwe", "my-app"][..], "new"),
+    ] {
+        let output = Command::new(cli)
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.starts_with("cargo-rustjx: unrecognized arguments\nUsage: cargo rustjx")
+                && stderr.ends_with(&format!("\nDid you mean '{suggested}'?\n")),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert!(dir.path().read_dir().unwrap().next().is_none());
+}
+
+#[test]
+fn ambiguous_or_unrelated_commands_flags_and_invalid_arguments_have_no_hint() {
+    let cli = env!("CARGO_BIN_EXE_cargo-rustjx");
+    for args in [
+        &["dew"][..], // Equally close to "dev" and "new".
+        &["deploy"][..],
+        &["bld"][..],
+        &["-dev"][..],
+        &["build", "--unexpected"][..],
+        &["server-bundle", "entry.ts"][..],
+    ] {
+        let output = Command::new(cli).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.starts_with("cargo-rustjx: unrecognized arguments\nUsage: cargo rustjx")
+                && !stderr.contains("Did you mean"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn help_prints_usage_and_succeeds() {
     let output = Command::new(env!("CARGO_BIN_EXE_cargo-rustjx"))
         .args(["rustjx", "--help"])
