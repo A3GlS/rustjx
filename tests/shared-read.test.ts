@@ -21,11 +21,11 @@ test("aborting one active consumer leaves another waiting for the shared value",
   const cancelled = new AbortController();
   const continuing = new AbortController();
   const reason = new Error("visit cancelled");
-  const cancelledResult = wait(cancelled.signal).catch(error => error);
+  const cancelledResult = wait(cancelled.signal);
   const continuingResult = wait(continuing.signal);
 
   cancelled.abort(reason);
-  expect(await cancelledResult).toBe(reason);
+  await expect(cancelledResult).rejects.toBe(reason);
   finish("page");
   expect(await continuingResult).toBe("page");
 });
@@ -33,11 +33,15 @@ test("aborting one active consumer leaves another waiting for the shared value",
 test("both active consumers receive the original request error", async () => {
   let fail!: (error: Error) => void;
   const wait = shareRead(new Promise<string>((_, reject) => { fail = reject; }));
-  const first = wait(new AbortController().signal).catch(error => error);
-  const second = wait(new AbortController().signal).catch(error => error);
+  const first = wait(new AbortController().signal);
+  const second = wait(new AbortController().signal);
   const error = new Error("request failed");
 
   fail(error);
-  expect(await first).toBe(error);
-  expect(await second).toBe(error);
+  for (const result of await Promise.allSettled([first, second])) {
+    expect(result.status).toBe("rejected");
+    if (result.status === "rejected") {
+      expect(result.reason).toBe(error);
+    }
+  }
 });
